@@ -1,8 +1,7 @@
-openapi: 3.0.3
+openapi: 3.0.0
 info:
   title: Tasks API
   version: 1.0.0
-  description: Simple Tasks API
 
 servers:
   - url: http://localhost:8000
@@ -10,10 +9,13 @@ servers:
 paths:
   /tasks:
     post:
-      summary: Create task
-      security:
-        - bearerAuth: []
+      summary: Создать задачу
       parameters:
+        - in: header
+          name: Authorization
+          required: true
+          schema:
+            type: string
         - in: header
           name: Idempotency-Key
           required: false
@@ -24,34 +26,30 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - title
-              properties:
-                title:
-                  type: string
+              $ref: '#/components/schemas/TaskCreate'
       responses:
         '201':
           description: Task created
+          headers:
+            Location:
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Task'
-
         '401':
-          description: Missing authorization
+          description: Missing or invalid Authorization
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-
         '403':
           description: Invalid token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-
         '422':
           description: Validation error
           content:
@@ -59,34 +57,56 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /tasks/{id}:
-    patch:
-      summary: Update task
-      security:
-        - bearerAuth: []
+    get:
+      summary: Получить список задач
       parameters:
-        - name: id
-          in: path
-          required: true
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [new, in_progress, done]
+        - in: query
+          name: limit
           schema:
             type: integer
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                title:
-                  type: string
+            minimum: 1
+            maximum: 100
+        - in: query
+          name: cursor
+          schema:
+            type: string
       responses:
         '200':
-          description: Updated task
+          description: List of tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+                  nextCursor:
+                    type: string
+                    nullable: true
+
+  /tasks/{id}:
+    get:
+      summary: Получить задачу по ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Task found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Task'
-
         '404':
           description: Task not found
           content:
@@ -94,20 +114,73 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-    delete:
-      summary: Delete task
-      security:
-        - bearerAuth: []
+    patch:
+      summary: Update task
       parameters:
-        - name: id
-          in: path
+        - in: path
+          name: id
           required: true
           schema:
-            type: integer
+            type: string
+        - in: header
+          name: Authorization
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskUpdate'
+      responses:
+        '200':
+          description: Task updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Task not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      summary: Delete task
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: Authorization
+          required: true
+          schema:
+            type: string
       responses:
         '204':
           description: Task deleted
-
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: Task not found
           content:
@@ -116,23 +189,45 @@ paths:
                 $ref: '#/components/schemas/Error'
 
 components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-
   schemas:
     Task:
       type: object
       properties:
         id:
-          type: integer
+          type: string
         title:
           type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [new, in_progress, done]
         createdAt:
           type: string
           format: date-time
+
+    TaskCreate:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [new, in_progress, done]
+
+    TaskUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [new, in_progress, done]
 
     Error:
       type: object

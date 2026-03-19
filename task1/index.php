@@ -3,6 +3,7 @@
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
+
 header('Content-type: application/json');
 
 if ($method === 'GET' && $path === '/health') {
@@ -26,14 +27,15 @@ if ($method === 'POST' && $path === '/echo') {
     exit;
 }
 
-if ($method === 'GET' && $path === '/headers') {
-    $headers = [
-        "User-Ageng" => $_SERVER['HTTP_USER_AGENG'],
-        "Accept" => $_SERVER['HTTP_ACCEPT'],
-        "Authorization" => $_SERVER['HTTP_AUTHORIZATION'],
-    ];
+if ($path === '/headers' && $method === 'GET') {
+
+   $result = [
+    "User-Agent" => $_SERVER['HTTP_USER_AGENT'] ?? null,
+    "Accept" => $_SERVER['HTTP_ACCEPT'] ?? null,
+    "Authorization" => $_SERVER['HTTP_AUTHORIZATION'] ?? null,
+];
     http_response_code(200);
-    echo json_encode($headers);
+    echo json_encode($result);
     exit;
 }
 

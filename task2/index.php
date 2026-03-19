@@ -2,162 +2,146 @@
 
 header('Content-Type: application/json');
 
+$tasksFile = __DIR__ . '/tasks.json';
+
+if (!file_exists($tasksFile)) {
+    file_put_contents($tasksFile, json_encode([]));
+}
+
+$tasks = json_decode(file_get_contents($tasksFile), true) ?? [];
+
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
-$tasks = json_decode(file_get_contents('tasks.json'), true) ?? [];
+function uuidv4() {
+    return sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+        mt_rand(0, 0xffff), mt_rand(0, 0xffff),
+        mt_rand(0, 0xffff),
+        mt_rand(0, 0x0fff) | 0x4000,
+        mt_rand(0, 0x3fff) | 0x8000,
+        mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)
+    );
+}
+
+$statuses = ['new','in_progress','done'];
+
+$rawBody = file_get_contents("php://input");
+$data = json_decode($rawBody, true);
+
+function saveTasks($tasks, $file) {
+    file_put_contents($file, json_encode($tasks, JSON_PRETTY_PRINT));
+}
 
 if ($method === 'POST' && $path === '/tasks') {
 
     $body = json_decode(file_get_contents('php://input'), true);
 
-    if (!isset($body['title']) || trim($body['title']) === '') {
+     if (!isset($data['title']) || trim($data['title']) === '') {
         http_response_code(422);
-        echo json_encode(["error" => "Title is required"]);
+        echo json_encode(['error' => 'Title is required']);
         exit;
     }
 
-    $allowed = ['new', 'in_progress', 'done'];
-
-    if (isset($body['status']) && !in_array($body['status'], $allowed)) {
+     $status = $data['status'] ?? 'new';
+    if (!in_array($status, $statuses)) {
         http_response_code(422);
-        echo json_encode(["error" => "Invalid status"]);
+        echo json_encode(['error' => 'Invalid status']);
         exit;
     }
-
-    $id = count($tasks) + 1;
 
     $task = [
-        "id" => $id,
-        "title" => $body['title'],
-        "description" => $body['description'] ?? null,
-        "status" => $body['status'] ?? "new",
-        "createdAt" => date(DATE_ATOM)
+        'id' => uuidv4(),
+        'title' => $data['title'],
+        'description' => $data['description'] ?? '',
+        'status' => $status,
+        'createdAt' => date(DATE_ATOM)
     ];
 
-    $tasks[] = $task;
+    $tasks[$task['id']] = $task;
+    saveTasks($tasks, $tasksFile);
 
-    file_put_contents('tasks.json', json_encode($tasks));
-
-    header("Location: /tasks/$id");
     http_response_code(201);
-
+    header('Location: /tasks/' . $task['id']);
     echo json_encode($task);
-
     exit;
 }
 
 if ($method === 'GET' && $path === '/tasks') {
 
-    $items = $tasks;
+     $query = [];
+    parse_str($_SERVER['QUERY_STRING'] ?? '', $query);
 
-    if (isset($_GET['status'])) {
-        $status = $_GET['status'];
+    $filtered = array_values($tasks);
 
-        $items = array_filter($items, function ($task) use ($status) {
-            return $task['status'] === $status;
-        });
+    if (isset($query['status']) && in_array($query['status'], $statuses)) {
+        $filtered = array_filter($filtered, fn($t) => $t['status'] === $query['status']);
+        $filtered = array_values($filtered);
     }
 
-    $limit = $_GET['limit'] ?? 10;
-    $limit = min(max((int)$limit, 1), 100);
+    $limit = min(max((int)($query['limit'] ?? 20),1),100);
+    $items = array_slice($filtered, 0, $limit);
 
-    $items = array_slice($items, 0, $limit);
+    $nextCursor = count($filtered) > $limit ? $items[$limit-1]['id'] : null;
 
-    echo json_encode([
-        "items" => array_values($items),
-        "nextCursor" => null
-    ]);
-
+    echo json_encode(['items'=>$items,'nextCursor'=>$nextCursor]);
     exit;
 }
 
-if ($method === 'GET' && preg_match('#^/tasks/(\d+)$#', $path, $matches)) {
-
-    $id = (int)$matches[1];
-
-    foreach ($tasks as $task) {
-        if ($task['id'] === $id) {
-            echo json_encode($task);
-            exit;
-        }
+if (preg_match('#^/tasks/([\w-]+)$#', $path, $matches) && $method === 'GET') {
+    $id = $matches[1];
+    if (!isset($tasks[$id])) {
+        http_response_code(404);
+        echo json_encode(['error'=>'Task not found']);
+        exit;
     }
-
-    http_response_code(404);
-    echo json_encode(["error" => "Task not found"]);
+    echo json_encode($tasks[$id]);
     exit;
 }
 
-if ($method === 'PATCH' && preg_match('#^/tasks/(\d+)$#', $path, $matches)) {
-
-    $id = (int)$matches[1];
-    $body = json_decode(file_get_contents('php://input'), true);
-
-    foreach ($tasks as &$task) {
-
-        if ($task['id'] === $id) {
-
-            if (isset($body['title'])) {
-
-                if (trim($body['title']) === '') {
-                    http_response_code(422);
-                    echo json_encode(["error" => "Title cannot be empty"]);
-                    exit;
-                }
-
-                $task['title'] = $body['title'];
-            }
-
-            if (isset($body['status'])) {
-
-                $allowed = ['new', 'in_progress', 'done'];
-
-                if (!in_array($body['status'], $allowed)) {
-                    http_response_code(422);
-                    echo json_encode(["error" => "Invalid status"]);
-                    exit;
-                }
-
-                $task['status'] = $body['status'];
-            }
-
-            if (isset($body['description'])) {
-                $task['description'] = $body['description'];
-            }
-
-            file_put_contents('tasks.json', json_encode($tasks));
-
-            echo json_encode($task);
-            exit;
-        }
+if (preg_match('#^/tasks/([\w-]+)$#', $path, $matches) && $method === 'PATCH') {
+    $id = $matches[1];
+    if (!isset($tasks[$id])) {
+        http_response_code(404);
+        echo json_encode(['error'=>'Task not found']);
+        exit;
     }
 
-    http_response_code(404);
-    echo json_encode(["error" => "Task not found"]);
+    $task = $tasks[$id];
+
+    if (isset($data['title']) && trim($data['title']) === '') {
+        http_response_code(422);
+        echo json_encode(['error'=>'Title cannot be empty']);
+        exit;
+    }
+
+    if (isset($data['status']) && !in_array($data['status'], $statuses)) {
+        http_response_code(422);
+        echo json_encode(['error'=>'Invalid status']);
+        exit;
+    }
+
+    $task = array_merge($task, $data);
+    $tasks[$id] = $task;
+    saveTasks($tasks, $tasksFile);
+
+    echo json_encode($task);
     exit;
 }
 
-if ($method === 'DELETE' && preg_match('#^/tasks/(\d+)$#', $path, $matches)) {
-
-    $id = (int)$matches[1];
-
-    foreach ($tasks as $index => $task) {
-
-        if ($task['id'] === $id) {
-
-            unset($tasks[$index]);
-
-            file_put_contents('tasks.json', json_encode(array_values($tasks)));
-
-            http_response_code(204);
-            exit;
-        }
+if (preg_match('#^/tasks/([\w-]+)$#', $path, $matches) && $method === 'DELETE') {
+    $id = $matches[1];
+    if (!isset($tasks[$id])) {
+        http_response_code(404);
+        echo json_encode(['error'=>'Task not found']);
+        exit;
     }
 
-    http_response_code(404);
-    echo json_encode(["error" => "Task not found"]);
+    unset($tasks[$id]);
+    saveTasks($tasks, $tasksFile);
+
+    http_response_code(204);
     exit;
 }
 
 http_response_code(404);
-echo json_encode(["error" => "Route not found"]);
+echo json_encode(['error'=>'Not found']);
